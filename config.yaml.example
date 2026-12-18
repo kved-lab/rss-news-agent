@@ -1,0 +1,31 @@
+# Configuration de l'agent RSS News
+# Copiez ce fichier en config.yaml et renseignez vos valeurs.
+# Les variables d'environnement RNA_* surchargent toujours ce fichier.
+
+rss_feeds:
+  - https://www.lemonde.fr/rss/une.xml
+  - https://feeds.bbci.co.uk/news/world/rss.xml
+  - https://rss.nytimes.com/services/xml/rss/nyt/World.xml
+
+openai_api_key: "sk-..."          # RNA_OPENAI_API_KEY
+openai_model: "gpt-4o"            # RNA_OPENAI_MODEL
+
+# Invite de rédaction (RNA_ARTICLE_PROMPT)
+article_prompt: >
+  Rappelle le contexte de l'événement, les acteurs impliqués, les enjeux et,
+  si nécessaire, les moyens d'y remédier.
+  Adopte un ton objectif, sans esprit partisan, lucide, positif et éclairé.
+  Termine par une synthèse en une phrase.
+
+# Invite pour le titre (RNA_TITLE_PROMPT)
+title_prompt: "Génère un titre court (8 mots maximum), évocateur et neutre pour cet article."
+
+wp_url: "https://monsite.wordpress.com"  # RNA_WP_URL
+wp_user: "admin"                          # RNA_WP_USER
+wp_app_password: "xxxx xxxx xxxx xxxx"   # RNA_WP_APP_PASSWORD  (Application Passwords WP)
+
+wp_category: "Actualités"   # RNA_WP_CATEGORY
+wp_status: "publish"        # publish | draft  — RNA_WP_STATUS
+
+db_path: "data/state.db"    # RNA_DB_PATH
+poll_interval_seconds: 900  # 15 min — RNA_POLL_INTERVAL

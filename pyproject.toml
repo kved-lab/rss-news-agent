@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.backends.legacy:build"
+
+[project]
+name = "rss-news-agent"
+version = "0.1.0"
+description = "Agent qui lit des flux RSS, génère des articles via OpenAI et publie sur WordPress."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+dependencies = [
+    "feedparser>=6.0",
+    "openai>=1.30",
+    "requests>=2.31",
+    "pyyaml>=6.0",
+]
+
+[project.scripts]
+rss-news-agent = "rss_news_agent.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-v --tb=short"
+
+[tool.coverage.run]
+source = ["rss_news_agent"]
+omit = ["tests/*"]
