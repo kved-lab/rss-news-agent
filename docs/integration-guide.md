@@ -74,16 +74,20 @@ Avantages : aucun secret à gérer côté GitHub pour le déploiement, le serveu
 3. Copiez la clé (elle ne sera plus affichée ensuite).
 4. Assurez-vous que le compte dispose de crédits ou d'un abonnement actif.
 
-### Clé SSH pour le déploiement
+### Clé SSH pour le déploiement (dépôt privé uniquement)
 
-Sur votre machine locale :
+L'agent fonctionne en mode PULL : c'est le serveur qui tire le code depuis GitHub, pas l'inverse. GitHub n'a donc pas besoin d'accéder au serveur.
+
+Pour un dépôt privé, générez une Deploy Key sur le serveur et ajoutez la clé **publique** dans GitHub (lecture seule) :
 
 ```bash
-ssh-keygen -t ed25519 -C "deploy-rss-agent" -f ~/.ssh/deploy_rss_agent
-ssh-copy-id -i ~/.ssh/deploy_rss_agent.pub user@SERVEUR
+# Sur le serveur, en root
+ssh-keygen -t ed25519 -C "pull-deploy" -f /root/.ssh/github_deploy -N ""
+cat /root/.ssh/github_deploy.pub
+# Collez cette clé publique dans GitHub → Dépôt → Settings → Deploy keys (Read-only)
 ```
 
-La clé **privée** sera copiée dans le secret GitHub `DEPLOY_SSH_KEY`.
+Pour un dépôt public, aucune clé SSH n'est nécessaire.
 
 ---
 

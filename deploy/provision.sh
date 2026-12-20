@@ -17,11 +17,21 @@ APP_DIR="/opt/rss-news-agent"
 DATA_DIR="/var/lib/rss-news-agent"
 SITE_DIR="/var/www/rss-news-agent/site"
 SERVICE_NAME="rss-news-agent"
-GITHUB_REPO="https://github.com/VOTRE_ORG/rss-news-agent.git"
+GITHUB_REPO="https://github.com/kved-lab/rss-news-agent.git"
 BRANCH="main"
 
 echo "==> Mise à jour du système"
 apt-get update -qq
+apt-get install -y --no-install-recommends software-properties-common
+
+# Python 3.12 n'est pas dans les dépôts par défaut d'Ubuntu 22.04 / Debian 12
+# On ajoute le PPA deadsnakes si nécessaire
+if ! apt-cache show python3.12 &>/dev/null; then
+    echo "==> Ajout du PPA deadsnakes pour Python 3.12"
+    add-apt-repository -y ppa:deadsnakes/ppa
+    apt-get update -qq
+fi
+
 apt-get install -y --no-install-recommends \
     python3.12 python3.12-venv python3-pip \
     git curl ca-certificates sqlite3 nginx
@@ -37,7 +47,7 @@ chown "$APP_USER:$APP_USER" "$DATA_DIR" "$SITE_DIR"
 # Option 1 (public) : aucune clé nécessaire, l'URL HTTPS suffit.
 # Option 2 (privé)  : déposer une Deploy Key (lecture seule) dans
 #   ~/.ssh/id_ed25519 pour root, puis utiliser l'URL SSH :
-#   git@github.com:VOTRE_ORG/rss-news-agent.git
+#   git@github.com:kved-lab/rss-news-agent.git
 # --------------------------------------------------------------------------
 
 echo "==> Clonage du dépôt"
