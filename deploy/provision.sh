@@ -26,7 +26,7 @@ apt-get install -y --no-install-recommends software-properties-common
 
 # Python 3.12 n'est pas dans les dépôts par défaut d'Ubuntu 22.04 / Debian 12
 # On ajoute le PPA deadsnakes si nécessaire
-if ! apt-cache show python3.12 &>/dev/null; then
+if ! apt-cache show python3.11.2 &>/dev/null; then
     echo "==> Ajout du PPA deadsnakes pour Python 3.12"
     add-apt-repository -y ppa:deadsnakes/ppa
     apt-get update -qq
