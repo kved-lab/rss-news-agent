@@ -24,16 +24,16 @@ echo "==> Mise à jour du système"
 apt-get update -qq
 apt-get install -y --no-install-recommends software-properties-common
 
-# Python 3.12 n'est pas dans les dépôts par défaut d'Ubuntu 22.04 / Debian 12
-# On ajoute le PPA deadsnakes si nécessaire
-if ! apt-cache show python3.11.2 &>/dev/null; then
-    echo "==> Ajout du PPA deadsnakes pour Python 3.12"
+# Python 3.11 est disponible nativement sur Ubuntu 22.04.
+# Sur Ubuntu 20.04 / Debian 11, le PPA deadsnakes est nécessaire.
+if ! apt-cache show python3.11 &>/dev/null; then
+    echo "==> Ajout du PPA deadsnakes pour Python 3.11"
     add-apt-repository -y ppa:deadsnakes/ppa
     apt-get update -qq
 fi
 
 apt-get install -y --no-install-recommends \
-    python3.12 python3.12-venv python3-pip \
+    python3.11 python3.11-venv python3-pip \
     git curl ca-certificates sqlite3 nginx
 
 echo "==> Création de l'utilisateur système $APP_USER"
@@ -58,7 +58,7 @@ else
 fi
 
 echo "==> Installation dans un environnement virtuel"
-python3.12 -m venv "$APP_DIR/.venv"
+python3.11 -m venv "$APP_DIR/.venv"
 "$APP_DIR/.venv/bin/pip" install --upgrade pip --quiet
 "$APP_DIR/.venv/bin/pip" install --no-cache-dir --quiet "$APP_DIR"
 
