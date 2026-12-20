@@ -8,19 +8,19 @@ from pathlib import Path
 
 DDL = """
 CREATE TABLE IF NOT EXISTS processed_items (
-    guid        TEXT PRIMARY KEY,
-    feed_url    TEXT NOT NULL,
-    title       TEXT,
+    guid         TEXT PRIMARY KEY,
+    feed_url     TEXT NOT NULL,
+    title        TEXT,
     processed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
 CREATE TABLE IF NOT EXISTS published_articles (
-    id           INTEGER PRIMARY KEY AUTOINCREMENT,
-    guid         TEXT NOT NULL UNIQUE,
-    wp_post_id   INTEGER,
-    wp_url       TEXT,
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    guid          TEXT NOT NULL UNIQUE,
+    article_slug  TEXT,
+    article_url   TEXT,
     article_title TEXT,
-    published_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    published_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 """
 
@@ -45,13 +45,25 @@ class StateStore:
         )
         self._conn.commit()
 
-    def save_publication(self, guid: str, wp_post_id: int, wp_url: str, article_title: str) -> None:
+    def save_publication(
+        self, guid: str, article_slug: str, article_url: str, article_title: str
+    ) -> None:
         self._conn.execute(
             """INSERT OR REPLACE INTO published_articles
-               (guid, wp_post_id, wp_url, article_title) VALUES (?, ?, ?, ?)""",
-            (guid, wp_post_id, wp_url, article_title),
+               (guid, article_slug, article_url, article_title) VALUES (?, ?, ?, ?)""",
+            (guid, article_slug, article_url, article_title),
         )
         self._conn.commit()
+
+    def get_all_articles(self) -> list[dict]:
+        """Retourne tous les articles publiés, du plus récent au plus ancien."""
+        cur = self._conn.execute(
+            """SELECT article_title, article_slug, article_url, published_at
+               FROM published_articles
+               ORDER BY published_at DESC"""
+        )
+        cols = [d[0] for d in cur.description]
+        return [dict(zip(cols, row)) for row in cur.fetchall()]
 
     def close(self) -> None:
         self._conn.close()

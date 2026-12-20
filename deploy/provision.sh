@@ -2,6 +2,9 @@
 # =============================================================================
 # provision.sh — Provisioning du serveur Unix pour rss-news-agent
 #
+# Déploiement en mode PULL : le serveur tire le code depuis GitHub.
+# GitHub n'a aucun accès SSH au serveur.
+#
 # Usage :
 #   sudo bash provision.sh
 #
@@ -12,43 +15,55 @@ set -euo pipefail
 APP_USER="rssagent"
 APP_DIR="/opt/rss-news-agent"
 DATA_DIR="/var/lib/rss-news-agent"
+SITE_DIR="/var/www/rss-news-agent/site"
 SERVICE_NAME="rss-news-agent"
+GITHUB_REPO="https://github.com/VOTRE_ORG/rss-news-agent.git"
+BRANCH="main"
 
 echo "==> Mise à jour du système"
 apt-get update -qq
 apt-get install -y --no-install-recommends \
     python3.12 python3.12-venv python3-pip \
-    git curl ca-certificates sqlite3
+    git curl ca-certificates sqlite3 nginx
 
 echo "==> Création de l'utilisateur système $APP_USER"
 id "$APP_USER" &>/dev/null || useradd --system --no-create-home --shell /usr/sbin/nologin "$APP_USER"
 
 echo "==> Création des répertoires"
-mkdir -p "$APP_DIR" "$DATA_DIR"
-chown "$APP_USER:$APP_USER" "$DATA_DIR"
+mkdir -p "$APP_DIR" "$DATA_DIR" "$SITE_DIR"
+chown "$APP_USER:$APP_USER" "$DATA_DIR" "$SITE_DIR"
 
-echo "==> Clonage / mise à jour du dépôt"
+# --- Accès GitHub en lecture seule ----------------------------------------
+# Option 1 (public) : aucune clé nécessaire, l'URL HTTPS suffit.
+# Option 2 (privé)  : déposer une Deploy Key (lecture seule) dans
+#   ~/.ssh/id_ed25519 pour root, puis utiliser l'URL SSH :
+#   git@github.com:VOTRE_ORG/rss-news-agent.git
+# --------------------------------------------------------------------------
+
+echo "==> Clonage du dépôt"
 if [ -d "$APP_DIR/.git" ]; then
-    git -C "$APP_DIR" pull --ff-only
+    echo "   Dépôt déjà présent, skip."
 else
-    # Remplacez l'URL ci-dessous par l'URL de votre dépôt GitHub
-    git clone https://github.com/VOTRE_ORG/rss-news-agent.git "$APP_DIR"
+    git clone --branch "$BRANCH" "$GITHUB_REPO" "$APP_DIR"
 fi
 
 echo "==> Installation dans un environnement virtuel"
 python3.12 -m venv "$APP_DIR/.venv"
-"$APP_DIR/.venv/bin/pip" install --upgrade pip
-"$APP_DIR/.venv/bin/pip" install --no-cache-dir "$APP_DIR"
+"$APP_DIR/.venv/bin/pip" install --upgrade pip --quiet
+"$APP_DIR/.venv/bin/pip" install --no-cache-dir --quiet "$APP_DIR"
 
 echo "==> Copie du fichier de configuration exemple (si absent)"
 [ -f "$APP_DIR/config.yaml" ] || cp "$APP_DIR/config.yaml.example" "$APP_DIR/config.yaml"
 chown "$APP_USER:$APP_USER" "$APP_DIR/config.yaml"
 chmod 600 "$APP_DIR/config.yaml"
 
-echo "==> Installation du service systemd"
+# ==========================================================================
+# Service systemd : agent RSS
+# ==========================================================================
+echo "==> Installation du service $SERVICE_NAME"
 cat > "/etc/systemd/system/${SERVICE_NAME}.service" <<EOF
 [Unit]
-Description=RSS News Agent — lit des flux RSS et publie sur WordPress
+Description=RSS News Agent — lit des flux RSS et génère un site HTML statique
 After=network-online.target
 Wants=network-online.target
 
@@ -57,6 +72,7 @@ Type=simple
 User=$APP_USER
 WorkingDirectory=$APP_DIR
 Environment=RNA_DB_PATH=$DATA_DIR/state.db
+Environment=RNA_SITE_OUTPUT_DIR=$SITE_DIR
 EnvironmentFile=-$APP_DIR/.env
 ExecStart=$APP_DIR/.venv/bin/rss-news-agent --config $APP_DIR/config.yaml
 Restart=on-failure
@@ -64,21 +80,56 @@ RestartSec=30
 StandardOutput=journal
 StandardError=journal
 SyslogIdentifier=$SERVICE_NAME
-# Durcissement
 NoNewPrivileges=true
 ProtectSystem=strict
-ReadWritePaths=$DATA_DIR
+ReadWritePaths=$DATA_DIR $SITE_DIR
 PrivateTmp=true
 
 [Install]
 WantedBy=multi-user.target
 EOF
 
+# ==========================================================================
+# Service + timer systemd : pull des mises à jour GitHub
+# ==========================================================================
+echo "==> Installation du service pull-deploy"
+chmod +x "$APP_DIR/deploy/pull-deploy.sh"
+
+cp "$APP_DIR/deploy/rss-agent-pull.service" /etc/systemd/system/
+cp "$APP_DIR/deploy/rss-agent-pull.timer"   /etc/systemd/system/
+
 systemctl daemon-reload
 systemctl enable "${SERVICE_NAME}.service"
+systemctl enable "rss-agent-pull.timer"
+
+# ==========================================================================
+# nginx — site statique
+# ==========================================================================
+echo "==> Configuration nginx"
+cat > /etc/nginx/sites-available/rss-news-agent <<EOF
+server {
+    listen 80;
+    server_name _;
+    root $SITE_DIR;
+    index index.html;
+    location / {
+        try_files \$uri \$uri/ =404;
+    }
+}
+EOF
+
+ln -sf /etc/nginx/sites-available/rss-news-agent /etc/nginx/sites-enabled/
+nginx -t && systemctl reload nginx
 
 echo ""
 echo "✅  Provisioning terminé."
-echo "   1. Éditez $APP_DIR/config.yaml (ou $APP_DIR/.env) avec vos clés."
-echo "   2. Lancez : sudo systemctl start $SERVICE_NAME"
-echo "   3. Logs   : sudo journalctl -fu $SERVICE_NAME"
+echo ""
+echo "   Étapes suivantes :"
+echo "   1. Éditez $APP_DIR/config.yaml avec votre clé OpenAI et vos flux RSS."
+echo "   2. Lancez l'agent    : sudo systemctl start $SERVICE_NAME"
+echo "   3. Lancez le timer   : sudo systemctl start rss-agent-pull.timer"
+echo "   4. Logs agent        : sudo journalctl -fu $SERVICE_NAME"
+echo "   5. Logs pull-deploy  : sudo journalctl -t rss-agent-pull"
+echo ""
+echo "   Le serveur vérifie GitHub toutes les 5 min et se met à jour"
+echo "   automatiquement si un nouveau commit est disponible sur main."

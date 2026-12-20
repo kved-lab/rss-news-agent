@@ -1,0 +1,14 @@
+# /etc/systemd/system/rss-agent-pull.service
+# Service one-shot déclenché par le timer rss-agent-pull.timer
+[Unit]
+Description=RSS News Agent — vérification et pull des mises à jour GitHub
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=/bin/bash /opt/rss-news-agent/deploy/pull-deploy.sh
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=rss-agent-pull

@@ -18,14 +18,12 @@ ITEM = FeedItem(
 
 def _mock_openai(body_text="<p>Article.</p>", title_text="Titre court"):
     client = MagicMock()
+    # Premier appel = corps, deuxième appel = titre
+    call_count = {"n": 0}
 
     def _create(**kwargs):
-        messages = kwargs.get("messages", [])
-        # Détecter si c'est la requête titre ou corps
-        last_user = next(
-            (m["content"] for m in reversed(messages) if m.get("role") == "user"), ""
-        )
-        text = title_text if "titre" in last_user.lower() else body_text
+        call_count["n"] += 1
+        text = body_text if call_count["n"] == 1 else title_text
         choice = MagicMock()
         choice.message.content = text
         resp = MagicMock()
@@ -43,9 +41,8 @@ def test_generate_article():
         article_prompt="Rédige un article.",
         title_prompt="Génère un titre court.",
     )
-    with patch("rss_news_agent.writer.OpenAI", return_value=_mock_openai()):
-        writer._client = _mock_openai()
-        article = writer.generate(ITEM)
+    writer._client = _mock_openai(body_text="<p>Article.</p>", title_text="Titre court")
+    article = writer.generate(ITEM)
 
     assert article.source_guid == "guid-1"
     assert "<p>" in article.body

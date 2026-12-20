@@ -20,12 +20,9 @@ article_prompt: >
 # Invite pour le titre (RNA_TITLE_PROMPT)
 title_prompt: "Génère un titre court (8 mots maximum), évocateur et neutre pour cet article."
 
-wp_url: "https://monsite.wordpress.com"  # RNA_WP_URL
-wp_user: "admin"                          # RNA_WP_USER
-wp_app_password: "xxxx xxxx xxxx xxxx"   # RNA_WP_APP_PASSWORD  (Application Passwords WP)
+# Site statique
+site_output_dir: "site"           # RNA_SITE_OUTPUT_DIR — répertoire de sortie HTML
+site_title: "Revue de presse"     # RNA_SITE_TITLE — titre affiché dans le navigateur
 
-wp_category: "Actualités"   # RNA_WP_CATEGORY
-wp_status: "publish"        # publish | draft  — RNA_WP_STATUS
-
-db_path: "data/state.db"    # RNA_DB_PATH
-poll_interval_seconds: 900  # 15 min — RNA_POLL_INTERVAL
+db_path: "data/state.db"          # RNA_DB_PATH
+poll_interval_seconds: 900        # 15 min — RNA_POLL_INTERVAL

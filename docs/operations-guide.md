@@ -1,6 +1,6 @@
 # Guide opérateur — RSS News Agent
 
-**Version :** 0.1.0  
+**Version :** 0.3.0  
 **Public :** équipes d'exploitation, SRE, administrateurs système
 
 ---
@@ -11,32 +11,32 @@
 2. [Vérifier l'état du service](#2-vérifier-létat-du-service)
 3. [Consulter les logs](#3-consulter-les-logs)
 4. [Surveiller les publications](#4-surveiller-les-publications)
-5. [Alertes recommandées](#5-alertes-recommandées)
-6. [Sauvegardes](#6-sauvegardes)
-7. [Restauration](#7-restauration)
-8. [Rotation des secrets](#8-rotation-des-secrets)
-9. [Mise à l'échelle et tuning](#9-mise-à-léchelle-et-tuning)
-10. [Procédures d'urgence](#10-procédures-durgence)
+5. [Vérifier le site web](#5-vérifier-le-site-web)
+6. [Alertes recommandées](#6-alertes-recommandées)
+7. [Sauvegardes](#7-sauvegardes)
+8. [Restauration](#8-restauration)
+9. [Rotation des secrets](#9-rotation-des-secrets)
+10. [Mise à l'échelle et tuning](#10-mise-à-léchelle-et-tuning)
+11. [Procédures d'urgence](#11-procédures-durgence)
 
 ---
 
 ## 1. Démarrage et arrêt
 
 ```bash
-# Démarrer
+# Agent RSS
 sudo systemctl start rss-news-agent
-
-# Arrêter proprement (attend la fin du cycle en cours)
 sudo systemctl stop rss-news-agent
+sudo systemctl restart rss-news-agent   # après un changement de config
+sudo systemctl disable rss-news-agent   # désactiver le démarrage automatique
 
-# Redémarrer (après un changement de config)
-sudo systemctl restart rss-news-agent
-
-# Désactiver le démarrage automatique
-sudo systemctl disable rss-news-agent
+# Timer de pull GitHub
+sudo systemctl start rss-agent-pull.timer
+sudo systemctl stop rss-agent-pull.timer
+sudo systemctl disable rss-agent-pull.timer  # désactiver les mises à jour auto
 ```
 
-> **Arrêt propre :** systemd envoie `SIGTERM` puis attend 90 s avant `SIGKILL`. Le cycle en cours se termine normalement ; un article en cours de génération est abandonné mais son GUID est déjà marqué traité — il ne sera pas rejoué.
+> **Arrêt propre :** systemd envoie `SIGTERM` puis attend 90 s avant `SIGKILL`. Le cycle en cours se termine normalement ; un article en cours de génération est abandonné mais son GUID est déjà marqué traité.
 
 ---
 
@@ -46,21 +46,11 @@ sudo systemctl disable rss-news-agent
 sudo systemctl status rss-news-agent
 ```
 
-Sortie attendue en fonctionnement normal :
-```
-● rss-news-agent.service — RSS News Agent
-     Loaded: loaded (/etc/systemd/system/rss-news-agent.service; enabled)
-     Active: active (running) since ...
-   Main PID: 12345 (rss-news-agent)
-```
-
-États possibles :
-
 | État | Signification | Action |
 |------|--------------|--------|
 | `active (running)` | Normal | — |
 | `activating` | Démarrage en cours | Attendre 30 s |
-| `failed` | Crash non récupéré | Voir section 10 |
+| `failed` | Crash non récupéré | Voir section 11 |
 | `inactive (dead)` | Arrêté manuellement | `systemctl start` |
 
 ---
@@ -68,144 +58,118 @@ Sortie attendue en fonctionnement normal :
 ## 3. Consulter les logs
 
 ```bash
-# Suivi en temps réel
+# Agent RSS — suivi en temps réel
 sudo journalctl -fu rss-news-agent
 
-# Dernières 200 lignes
+# Agent RSS — dernières 200 lignes
 sudo journalctl -u rss-news-agent -n 200 --no-pager
 
-# Filtrer les erreurs uniquement
+# Agent RSS — erreurs uniquement
 sudo journalctl -u rss-news-agent -p err --no-pager
 
-# Plage horaire
-sudo journalctl -u rss-news-agent --since "2024-01-15 08:00" --until "2024-01-15 10:00"
+# Pull GitHub — historique des mises à jour
+sudo journalctl -t rss-agent-pull -n 30 --no-pager
 
-# Exporter vers un fichier
-sudo journalctl -u rss-news-agent --since today > /tmp/rss-agent-$(date +%Y%m%d).log
+# Timer — prochaine exécution
+sudo systemctl list-timers rss-agent-pull.timer
 ```
 
-### Lire un cycle normal dans les logs
+### Lecture d'un cycle normal
 
 ```
 [INFO] Lecture du flux : https://feeds.lemonde.fr/rss/une.xml
-[INFO] Lecture du flux : https://feeds.bbci.co.uk/news/world/rss.xml
 [INFO] 2 nouvel(s) item(s) trouvé(s).
 [INFO] Génération de l'article pour : Accord climatique à la COP31
-[INFO] Article publié : id=1042 url=https://monsite.com/?p=1042
-[INFO] Génération de l'article pour : Tensions en mer de Chine
-[INFO] Article publié : id=1043 url=https://monsite.com/?p=1043
-[INFO] Cycle terminé : 2 article(s) publié(s).
+[INFO] Article écrit : /var/www/rss-news-agent/site/articles/accord-climatique-abc123.html
+[INFO] Index reconstruit (42 articles).
+[INFO] Cycle terminé : 1 article(s) publié(s).
 ```
 
 ---
 
 ## 4. Surveiller les publications
 
-### Derniers articles publiés
-
 ```bash
+# Derniers articles
 sqlite3 /var/lib/rss-news-agent/state.db \
-  "SELECT id, article_title, wp_url, published_at
-   FROM published_articles
-   ORDER BY published_at DESC LIMIT 20;"
-```
+  "SELECT article_title, article_url, published_at
+   FROM published_articles ORDER BY published_at DESC LIMIT 20;"
 
-### Nombre total d'articles publiés
+# Total publiés
+sqlite3 /var/lib/rss-news-agent/state.db "SELECT COUNT(*) FROM published_articles;"
 
-```bash
+# Articles par flux source
 sqlite3 /var/lib/rss-news-agent/state.db \
-  "SELECT COUNT(*) AS total FROM published_articles;"
-```
-
-### Items traités par flux
-
-```bash
-sqlite3 /var/lib/rss-news-agent/state.db \
-  "SELECT feed_url, COUNT(*) AS items
-   FROM processed_items
-   GROUP BY feed_url
-   ORDER BY items DESC;"
-```
-
-### Vérifier le dernier article sur WordPress
-
-```bash
-curl -s "https://VOTRE-SITE.com/wp-json/wp/v2/posts?per_page=1&orderby=date" \
-  | python3 -c "import sys,json; p=json.load(sys.stdin)[0]; print(p['date'], p['title']['rendered'])"
+  "SELECT feed_url, COUNT(*) FROM processed_items GROUP BY feed_url;"
 ```
 
 ---
 
-## 5. Alertes recommandées
-
-### 5.1 Via journald + systemd (sans outil externe)
-
-Surveiller les redémarrages automatiques du service :
+## 5. Vérifier le site web
 
 ```bash
-# Nombre de redémarrages depuis minuit
-sudo systemctl show rss-news-agent --property=NRestarts
+# Vérifier que nginx sert les fichiers
+curl -sI http://votre-domaine.com/ | head -5
+
+# Vérifier que l'index contient des articles
+curl -s http://votre-domaine.com/ | grep -c "tile"
+
+# Compter les pages article
+ls /var/www/rss-news-agent/site/articles/*.html | wc -l
+
+# Taille du site
+du -sh /var/www/rss-news-agent/site/
 ```
 
-### 5.2 Script de monitoring simple (cron)
+---
+
+## 6. Alertes recommandées
+
+### Script de monitoring (cron)
 
 Créez `/opt/rss-news-agent/deploy/check-health.sh` :
 
 ```bash
 #!/usr/bin/env bash
-# Alerte si le service est arrêté ou si aucun article n'a été publié depuis 2h
-
 SERVICE="rss-news-agent"
 ALERT_EMAIL="ops@mondomaine.com"
-DB="/var/lib/rss-news-agent/state.db"
+SITE_DIR="/var/www/rss-news-agent/site"
 
-# Vérifier que le service tourne
+# Service actif ?
 if ! systemctl is-active --quiet "$SERVICE"; then
   echo "ALERTE : $SERVICE est arrêté !" | mail -s "[$SERVICE] Service DOWN" "$ALERT_EMAIL"
   exit 1
 fi
 
-# Vérifier qu'un article a été publié dans les 2 dernières heures
-# (utile si les flux sont très actifs)
-RECENT=$(sqlite3 "$DB" \
-  "SELECT COUNT(*) FROM published_articles
-   WHERE published_at > datetime('now', '-2 hours');")
-
-if [ "$RECENT" -eq 0 ]; then
-  echo "INFO : Aucun article publié depuis 2h (normal si flux calme)." \
-    | mail -s "[$SERVICE] Activité nulle" "$ALERT_EMAIL"
+# index.html modifié dans les dernières 2h ?
+if [ -f "$SITE_DIR/index.html" ]; then
+  AGE=$(( $(date +%s) - $(stat -c %Y "$SITE_DIR/index.html") ))
+  if [ "$AGE" -gt 7200 ]; then
+    echo "INFO : index.html non régénéré depuis ${AGE}s" \
+      | mail -s "[$SERVICE] Site non mis à jour" "$ALERT_EMAIL"
+  fi
 fi
 ```
 
-Ajout au cron root (`sudo crontab -e`) :
+Cron root (`sudo crontab -e`) :
 
 ```cron
 */30 * * * * /bin/bash /opt/rss-news-agent/deploy/check-health.sh
 ```
 
-### 5.3 Intégration Prometheus / Grafana (optionnel)
-
-Exposez les métriques via un exporter systemd standard. Métriques utiles :
-
-| Métrique | Source | Seuil d'alerte |
-|----------|--------|---------------|
-| `systemd_unit_active_state` | node_exporter | `!= 1` → DOWN |
-| Articles publiés / heure | SQLite query | `= 0` pendant > 4h |
-| Taille de `state.db` | `du -b` | > 500 MB |
-
 ---
 
-## 6. Sauvegardes
+## 7. Sauvegardes
 
 ### Ce qu'il faut sauvegarder
 
 | Fichier | Contenu | Criticité |
 |---------|---------|-----------|
-| `/var/lib/rss-news-agent/state.db` | Historique des items traités et publiés | Haute |
+| `/var/lib/rss-news-agent/state.db` | Historique déduplication + index des articles | Haute |
 | `/opt/rss-news-agent/config.yaml` | Configuration + prompts | Haute |
-| `/opt/rss-news-agent/.env` | Secrets (si utilisé) | Haute |
+| `/var/www/rss-news-agent/site/` | Site HTML généré | Moyenne (reconstruisible) |
 
-> WordPress est la source de vérité des articles publiés. La base SQLite n'est que l'état de déduplication — sa perte entraîne seulement une republication des items récents des flux.
+> Le site HTML peut être entièrement reconstruit à partir de la base SQLite et de l'historique des flux RSS. La base SQLite est la seule source irremplaçable.
 
 ### Script de sauvegarde quotidienne
 
@@ -218,20 +182,19 @@ BACKUP_DIR="/var/backups/rss-news-agent"
 DATE=$(date +%Y%m%d_%H%M)
 mkdir -p "$BACKUP_DIR"
 
-# Sauvegarde SQLite (snapshot atomique)
+# SQLite (snapshot atomique)
 sqlite3 /var/lib/rss-news-agent/state.db ".backup $BACKUP_DIR/state_$DATE.db"
 
-# Sauvegarde config (sans les secrets en clair dans les logs)
+# Config
 cp /opt/rss-news-agent/config.yaml "$BACKUP_DIR/config_$DATE.yaml"
 
-# Rotation : garder 30 jours
-find "$BACKUP_DIR" -name "*.db" -mtime +30 -delete
-find "$BACKUP_DIR" -name "*.yaml" -mtime +30 -delete
+# Rotation 30 jours
+find "$BACKUP_DIR" -mtime +30 -delete
 
-echo "Sauvegarde terminée : $BACKUP_DIR"
+echo "Sauvegarde : $BACKUP_DIR/state_$DATE.db"
 ```
 
-Cron quotidien (`sudo crontab -e`) :
+Cron quotidien :
 
 ```cron
 0 3 * * * /bin/bash /opt/rss-news-agent/deploy/backup.sh >> /var/log/rss-agent-backup.log 2>&1
@@ -239,35 +202,32 @@ Cron quotidien (`sudo crontab -e`) :
 
 ---
 
-## 7. Restauration
+## 8. Restauration
 
 ### Restaurer la base SQLite
 
 ```bash
 sudo systemctl stop rss-news-agent
-
-# Remplacer la base par la sauvegarde
 sudo cp /var/backups/rss-news-agent/state_YYYYMMDD_HHMM.db \
         /var/lib/rss-news-agent/state.db
-
 sudo chown rssagent:rssagent /var/lib/rss-news-agent/state.db
-
 sudo systemctl start rss-news-agent
 ```
 
-### Repartir de zéro (re-publication de tous les items)
+### Repartir de zéro
 
-> ⚠️ Cela republiera les articles récents déjà présents dans les flux RSS.
+> ⚠️ Efface l'historique — tous les items récents des flux seront re-traités.
 
 ```bash
 sudo systemctl stop rss-news-agent
 sudo rm /var/lib/rss-news-agent/state.db
+sudo rm -rf /var/www/rss-news-agent/site/*
 sudo systemctl start rss-news-agent
 ```
 
 ---
 
-## 8. Rotation des secrets
+## 9. Rotation des secrets
 
 ### Rotation de la clé OpenAI
 
@@ -275,101 +235,83 @@ sudo systemctl start rss-news-agent
 2. Sur le serveur :
    ```bash
    sudo nano /opt/rss-news-agent/config.yaml
-   # Mettez à jour openai_api_key
-   sudo systemctl restart rss-news-agent
-   ```
-3. Dans GitHub Actions : mettez à jour le secret `DEPLOY_SSH_KEY` si nécessaire.
-
-### Rotation du mot de passe d'application WordPress
-
-1. Dans l'admin WordPress → Utilisateurs → Votre profil → Mots de passe d'application.
-2. Révoquez l'ancien, générez-en un nouveau.
-3. Sur le serveur :
-   ```bash
-   sudo nano /opt/rss-news-agent/config.yaml
-   # Mettez à jour wp_app_password
    sudo systemctl restart rss-news-agent
    ```
 
 ---
 
-## 9. Mise à l'échelle et tuning
+## 10. Mise à l'échelle et tuning
 
 ### Réduire les coûts OpenAI
 
 | Action | Économie estimée |
 |--------|-----------------|
 | Passer de `gpt-4o` à `gpt-4o-mini` | ~95 % |
-| Augmenter `poll_interval_seconds` à 3600 | Proportionnel au trafic |
-| Passer `wp_status: draft` pour filtrer les articles peu pertinents | Variable |
+| Augmenter `poll_interval_seconds` à 3600 | Proportionnel au volume |
 
-```yaml
-openai_model: "gpt-4o-mini"
-poll_interval_seconds: 3600
+### Changer la fréquence du pull GitHub
+
+Par défaut : toutes les 5 min. Pour passer à 10 min :
+
+```bash
+sudo systemctl edit rss-agent-pull.timer
+# Ajouter dans [Timer] :
+# OnUnitActiveSec=10min
+sudo systemctl daemon-reload
+sudo systemctl restart rss-agent-pull.timer
 ```
 
-### Plusieurs flux à haute fréquence
-
-Si le volume est élevé (> 50 items/heure), réduisez l'intervalle mais surveillez les rate limits OpenAI. La base SQLite gère sans problème jusqu'à plusieurs millions d'items.
-
-### Plusieurs instances (flux différents)
-
-Dupliquez le service systemd avec un fichier de config différent :
+### Plusieurs instances (thèmes différents)
 
 ```bash
 sudo cp /etc/systemd/system/rss-news-agent.service \
         /etc/systemd/system/rss-news-agent-tech.service
-# Modifiez ExecStart pour pointer sur config-tech.yaml
+# Modifier ExecStart pour pointer sur config-tech.yaml et site_output_dir différent
 sudo systemctl daemon-reload
 sudo systemctl enable --now rss-news-agent-tech
 ```
 
 ---
 
-## 10. Procédures d'urgence
+## 11. Procédures d'urgence
 
-### Le service est en état `failed`
+### Service en état `failed`
 
 ```bash
-# Lire la cause du crash
 sudo journalctl -u rss-news-agent -n 50 --no-pager | grep -E "CRITICAL|Error|Traceback"
-
-# Réinitialiser le compteur d'échecs et redémarrer
 sudo systemctl reset-failed rss-news-agent
 sudo systemctl start rss-news-agent
 ```
 
-Causes les plus fréquentes :
+Causes fréquentes :
 
-| Message dans les logs | Cause | Solution |
-|----------------------|-------|---------|
-| `Configuration invalide` | Paramètre manquant ou erroné | Corriger `config.yaml` |
+| Message | Cause | Solution |
+|---------|-------|---------|
+| `Configuration invalide` | Paramètre manquant | Corriger `config.yaml` |
 | `RNA_OPENAI_API_KEY est requise` | Clé absente | Ajouter la clé |
-| `No module named ...` | Virtualenv corrompu | `pip install /opt/rss-news-agent` |
+| `PermissionError` sur `site/` | Droits insuffisants | `chown -R rssagent /var/www/rss-news-agent/site` |
 
-### Arrêt d'urgence des publications
-
-Pour stopper toutes les publications sans arrêter le service :
-
-```yaml
-# Dans config.yaml
-wp_status: "draft"
-```
+### Stopper la publication en urgence
 
 ```bash
-sudo systemctl restart rss-news-agent
+sudo systemctl stop rss-news-agent
+# Le site reste en ligne (nginx continue de servir les fichiers existants)
 ```
 
-Les articles continueront d'être générés mais resteront en brouillon dans WordPress.
-
-### Purger les articles brouillons WordPress en masse
-
-Via WP-CLI sur le serveur WordPress :
+### Supprimer un article publié
 
 ```bash
-wp post delete $(wp post list --post_status=draft --format=ids) --force
+rm /var/www/rss-news-agent/site/articles/NOM-DU-FICHIER.html
+
+# Supprimer de la base
+sqlite3 /var/lib/rss-news-agent/state.db \
+  "DELETE FROM published_articles WHERE article_slug = 'NOM-DU-SLUG';"
+
+# Reconstruire l'index
+sudo -u rssagent /opt/rss-news-agent/.venv/bin/rss-news-agent \
+  --config /opt/rss-news-agent/config.yaml --once
 ```
 
 ---
 
-*Document généré pour la version 0.1.0 — RSS News Agent*
+*Document généré pour la version 0.2.0 — RSS News Agent*

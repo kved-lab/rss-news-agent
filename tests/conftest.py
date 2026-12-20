@@ -10,8 +10,7 @@ def base_config(tmp_path):
         rss_feeds=["https://feeds.example.com/rss"],
         openai_api_key="test-key",
         openai_model="gpt-4o",
-        wp_url="https://wp.example.com",
-        wp_user="admin",
-        wp_app_password="xxxx xxxx xxxx",
+        site_output_dir=str(tmp_path / "site"),
+        site_title="Test Site",
         db_path=str(tmp_path / "test.db"),
     )

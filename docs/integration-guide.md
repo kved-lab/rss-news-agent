@@ -1,6 +1,6 @@
 # Guide d'intégration — RSS News Agent
 
-**Version :** 0.1.0  
+**Version :** 0.3.0  
 **Public :** intégrateurs et administrateurs système
 
 ---
@@ -13,12 +13,13 @@
 4. [Installation sur un serveur Unix](#4-installation-sur-un-serveur-unix)
 5. [Configuration](#5-configuration)
 6. [Vérification de l'installation](#6-vérification-de-linstallation)
-7. [CI/CD — GitHub Actions](#7-cicd--github-actions)
-8. [Docker](#8-docker)
-9. [Supervision et logs](#9-supervision-et-logs)
-10. [Mise à jour](#10-mise-à-jour)
-11. [Résolution des problèmes](#11-résolution-des-problèmes)
-12. [Référence des paramètres](#12-référence-des-paramètres)
+7. [Servir le site HTML statique](#7-servir-le-site-html-statique)
+8. [CI/CD — GitHub Actions](#8-cicd--github-actions)
+9. [Docker](#9-docker)
+10. [Supervision et logs](#10-supervision-et-logs)
+11. [Mise à jour](#11-mise-à-jour)
+12. [Résolution des problèmes](#12-résolution-des-problèmes)
+13. [Référence des paramètres](#13-référence-des-paramètres)
 
 ---
 
@@ -27,13 +28,27 @@
 L'agent tourne en arrière-plan sur un serveur Unix. Toutes les N minutes (défaut : 15 min), il :
 
 ```
-Flux RSS → Poller → SQLite (déduplication) → OpenAI → WordPress REST API
+Flux RSS → Poller → SQLite (déduplication) → OpenAI → Site HTML statique
 ```
 
 1. Lit les flux RSS configurés.
 2. Ignore les items déjà traités (base SQLite).
 3. Envoie chaque nouvel item à OpenAI pour générer un article et un titre.
-4. Publie l'article sur WordPress via l'API REST v2.
+4. Écrit une page HTML par article dans `site/articles/`.
+5. Reconstruit `site/index.html` : 10 tuiles récentes + sidebar complète + recherche.
+
+Le dossier `site/` est un site HTML statique autonome, servi par nginx.
+
+### Déploiement en mode PULL
+
+Le serveur **tire** le code depuis GitHub — GitHub n'a aucun accès SSH au serveur.
+
+```
+GitHub (main) ←── git fetch ── Serveur Unix (timer systemd toutes les 5 min)
+                                   └─ si nouveau commit → git pull → pip install → restart
+```
+
+Avantages : aucun secret à gérer côté GitHub pour le déploiement, le serveur n'est pas exposé.
 
 ---
 
@@ -43,108 +58,87 @@ Flux RSS → Poller → SQLite (déduplication) → OpenAI → WordPress REST AP
 |-----------|-----------------|
 | Ubuntu / Debian | 22.04 / 12 |
 | Python | 3.11 |
+| nginx ou Apache | — |
 | Accès root (provisioning) | — |
 | Compte OpenAI | Accès API activé |
-| WordPress | 5.6+ (REST API v2 + Application Passwords) |
 | GitHub | Dépôt + secrets CI/CD |
 
 ---
 
 ## 3. Obtenir les credentials
 
-### 3.1 Clé API OpenAI
+### Clé API OpenAI
 
 1. Connectez-vous sur [platform.openai.com](https://platform.openai.com).
 2. Menu → **API keys** → **Create new secret key**.
 3. Copiez la clé (elle ne sera plus affichée ensuite).
 4. Assurez-vous que le compte dispose de crédits ou d'un abonnement actif.
 
-### 3.2 Application Password WordPress
-
-L'API REST de WordPress utilise les **Application Passwords** (introduits dans WP 5.6).
-
-1. Dans l'admin WordPress : **Utilisateurs → Votre profil**.
-2. Descendez jusqu'à **Mots de passe d'application**.
-3. Donnez un nom (ex : `rss-news-agent`) et cliquez **Ajouter**.
-4. Copiez le mot de passe affiché (format : `xxxx xxxx xxxx xxxx xxxx xxxx`).
-
-> **Prérequis WordPress :** le site doit être en HTTPS. L'API REST doit être accessible (non bloquée par un plugin de sécurité). Vérifiez avec :
-> ```bash
-> curl https://VOTRE-SITE.com/wp-json/wp/v2/posts
-> ```
-
-### 3.3 Clé SSH pour le déploiement
+### Clé SSH pour le déploiement
 
 Sur votre machine locale :
 
 ```bash
 ssh-keygen -t ed25519 -C "deploy-rss-agent" -f ~/.ssh/deploy_rss_agent
-# Ajouter la clé publique sur le serveur
 ssh-copy-id -i ~/.ssh/deploy_rss_agent.pub user@SERVEUR
 ```
 
-La clé **privée** (`~/.ssh/deploy_rss_agent`) sera copiée dans le secret GitHub `DEPLOY_SSH_KEY`.
+La clé **privée** sera copiée dans le secret GitHub `DEPLOY_SSH_KEY`.
 
 ---
 
 ## 4. Installation sur un serveur Unix
 
-### 4.1 Provisioning automatique
+### Provisioning automatique
 
 Depuis le serveur, en root :
 
 ```bash
-# 1. Clonez le dépôt (ou téléchargez le script)
 curl -sSL https://raw.githubusercontent.com/VOTRE_ORG/rss-news-agent/main/deploy/provision.sh \
   | sudo bash
 ```
 
-Le script effectue automatiquement :
-- Installation de Python 3.12, git, sqlite3
-- Création de l'utilisateur système `rssagent` (sans shell, sans home)
+Le script effectue :
+- Installation de Python 3.12, git, nginx, sqlite3
+- Création de l'utilisateur système `rssagent`
 - Clone du dépôt dans `/opt/rss-news-agent`
-- Création d'un virtualenv et installation des dépendances
-- Création du répertoire de données `/var/lib/rss-news-agent`
-- Installation et activation du service systemd `rss-news-agent`
+- Virtualenv + installation des dépendances
+- Répertoire de données `/var/lib/rss-news-agent`
+- Répertoire du site `/var/www/rss-news-agent/site`
+- Service systemd `rss-news-agent`
+- Configuration nginx
 
-### 4.2 Après le provisioning
-
-```bash
-# Éditez la configuration
-sudo nano /opt/rss-news-agent/config.yaml
-
-# Ou utilisez un fichier .env (les variables RNA_* surchargent config.yaml)
-sudo nano /opt/rss-news-agent/.env
-```
+### Après le provisioning
 
 ```bash
-# Démarrez le service
+sudo nano /opt/rss-news-agent/config.yaml   # renseigner RNA_OPENAI_API_KEY et les flux
 sudo systemctl start rss-news-agent
-
-# Vérifiez qu'il tourne
-sudo systemctl status rss-news-agent
+sudo journalctl -fu rss-news-agent
 ```
 
-### 4.3 Structure du serveur après installation
+### Structure sur le serveur
 
 ```
-/opt/rss-news-agent/        ← code + config (propriétaire : root)
-├── .venv/                  ← environnement Python
-├── config.yaml             ← configuration (chmod 600, propriétaire : rssagent)
-├── .env                    ← secrets (chmod 600, propriétaire : rssagent) [optionnel]
+/opt/rss-news-agent/          ← code + config
+├── .venv/
+├── config.yaml               ← chmod 600
 └── deploy/
 
-/var/lib/rss-news-agent/    ← données persistantes (propriétaire : rssagent)
-└── state.db                ← base SQLite des items traités
+/var/lib/rss-news-agent/      ← données persistantes
+└── state.db
+
+/var/www/rss-news-agent/      ← site HTML servi par nginx
+└── site/
+    ├── index.html
+    └── articles/
+        └── *.html
 ```
 
 ---
 
 ## 5. Configuration
 
-La configuration se fait via **`config.yaml`** et/ou des **variables d'environnement**. Les variables d'environnement ont toujours priorité.
-
-### 5.1 Fichier config.yaml minimal
+### config.yaml minimal
 
 ```yaml
 rss_feeds:
@@ -154,42 +148,24 @@ rss_feeds:
 openai_api_key: "sk-..."
 openai_model: "gpt-4o"
 
-wp_url: "https://monsite.com"
-wp_user: "admin"
-wp_app_password: "xxxx xxxx xxxx xxxx xxxx xxxx"
+site_output_dir: "/var/www/rss-news-agent/site"
+site_title: "Revue de presse"
 
-wp_status: "publish"   # ou "draft" pour validation manuelle
 poll_interval_seconds: 900
 ```
 
-### 5.2 Personnaliser l'invite de rédaction
-
-La qualité des articles dépend directement du prompt. Exemple avancé :
+### Personnaliser l'invite de rédaction
 
 ```yaml
 article_prompt: >
   Tu rédiges un article de presse en français pour un public cultivé.
-  Structure ton article en trois parties :
-  1. Contexte — rappelle les faits et les acteurs.
-  2. Enjeux — explique ce qui est en jeu à court et long terme.
-  3. Perspectives — propose des pistes de résolution ou des évolutions probables.
+  Structure ton article : 1. Contexte 2. Enjeux 3. Perspectives.
   Ton : objectif, sans esprit partisan, lucide et positif.
   Longueur : 400 à 600 mots. Format : HTML avec balises <h2>, <p>.
 
 title_prompt: >
   Génère un titre de presse court (6 mots maximum), factuel et évocateur.
-  Pas de point d'interrogation, pas de sensationnalisme.
 ```
-
-### 5.3 Mode brouillon (validation avant publication)
-
-Pour relire les articles avant publication :
-
-```yaml
-wp_status: "draft"
-```
-
-Les articles apparaîtront dans **Articles → Brouillons** dans l'admin WordPress.
 
 ---
 
@@ -204,206 +180,179 @@ sudo -u rssagent /opt/rss-news-agent/.venv/bin/rss-news-agent \
   --log-level DEBUG
 ```
 
-Résultat attendu en fin de log :
+Résultat attendu :
 ```
 [INFO] Cycle terminé : 1 article(s) publié(s).
 ```
 
-### Vérification WordPress
+Vérifier la présence du fichier généré :
 
 ```bash
-curl -s https://VOTRE-SITE.com/wp-json/wp/v2/posts?per_page=1 \
-  | python3 -m json.tool | grep '"title"'
-```
-
-### Test de connectivité API WordPress
-
-```bash
-curl -u "admin:xxxx xxxx xxxx xxxx" \
-  https://VOTRE-SITE.com/wp-json/wp/v2/posts \
-  -X POST \
-  -H "Content-Type: application/json" \
-  -d '{"title":"Test","content":"Test","status":"draft"}' \
-  | python3 -m json.tool | grep '"id"'
+ls /var/www/rss-news-agent/site/articles/
+ls /var/www/rss-news-agent/site/index.html
 ```
 
 ---
 
-## 7. CI/CD — GitHub Actions
+## 7. Servir le site HTML statique
 
-### 7.1 Secrets à configurer
+### nginx (recommandé)
 
-Dans **GitHub → Settings → Secrets and variables → Actions** :
+```nginx
+# /etc/nginx/sites-available/rss-news-agent
+server {
+    listen 80;
+    server_name votre-domaine.com;
+    root /var/www/rss-news-agent/site;
+    index index.html;
 
-| Secret | Description | Exemple |
-|--------|-------------|---------|
-| `DEPLOY_HOST` | IP ou FQDN du serveur | `203.0.113.42` |
-| `DEPLOY_USER` | Utilisateur SSH | `ubuntu` |
-| `DEPLOY_SSH_KEY` | Clé privée SSH (contenu complet) | `-----BEGIN OPENSSH...` |
-| `DEPLOY_PORT` | Port SSH (optionnel, défaut 22) | `22` |
-| `DOCKERHUB_USERNAME` | Nom d'utilisateur Docker Hub | `monorg` |
-| `DOCKERHUB_TOKEN` | Token Docker Hub | `dckr_pat_...` |
-
-### 7.2 Droits sudo sans mot de passe pour update.sh
-
-Sur le serveur, l'utilisateur SSH de déploiement doit pouvoir lancer `update.sh` en root sans mot de passe :
-
-```bash
-# /etc/sudoers.d/deploy-rssagent
-ubuntu ALL=(root) NOPASSWD: /bin/bash /opt/rss-news-agent/deploy/update.sh
+    location / {
+        try_files $uri $uri/ =404;
+    }
+}
 ```
 
 ```bash
-sudo visudo -f /etc/sudoers.d/deploy-rssagent
-# Collez la ligne ci-dessus
+sudo ln -s /etc/nginx/sites-available/rss-news-agent /etc/nginx/sites-enabled/
+sudo nginx -t && sudo systemctl reload nginx
 ```
 
-### 7.3 Flux CI/CD
+### HTTPS avec Certbot
 
+```bash
+sudo apt install certbot python3-certbot-nginx
+sudo certbot --nginx -d votre-domaine.com
 ```
-Push sur une branche  →  CI (tests + lint)
-Push sur main         →  CI  →  CD (deploy SSH + Docker Hub)
+
+### Apache
+
+```apache
+<VirtualHost *:80>
+    ServerName votre-domaine.com
+    DocumentRoot /var/www/rss-news-agent/site
+    <Directory /var/www/rss-news-agent/site>
+        Options -Indexes
+        AllowOverride None
+        Require all granted
+    </Directory>
+</VirtualHost>
 ```
-
-Le workflow **ci.yml** exécute :
-- `ruff check` (lint)
-- `pytest --cov` (tests unitaires + couverture)
-
-Le workflow **cd.yml** exécute :
-- Connexion SSH → `sudo bash /opt/rss-news-agent/deploy/update.sh`
-- Build et push de l'image Docker sur Docker Hub
 
 ---
 
-## 8. Docker
+## 8. CI/CD — GitHub Actions
 
-### 8.1 Lancement avec Docker Compose
+### Mode PULL — rôles des workflows
+
+| Workflow | Déclencheur | Ce qu'il fait |
+|---|---|---|
+| `ci.yml` | Tout push / PR | Tests + lint |
+| `cd.yml` | Push sur `main` | Build + push image Docker Hub |
+
+Le serveur **ne reçoit rien de GitHub**. Il tire lui-même le code via le timer systemd `rss-agent-pull.timer` (toutes les 5 min). Le workflow `cd.yml` ne contient plus de step SSH.
+
+### Secrets GitHub requis (uniquement pour Docker Hub)
+
+| Secret | Description |
+|--------|-------------|
+| `DOCKERHUB_USERNAME` | Docker Hub username |
+| `DOCKERHUB_TOKEN` | Docker Hub access token |
+
+> Si vous ne publiez pas d'image Docker, vous pouvez supprimer `cd.yml` entièrement.
+
+### Accès GitHub depuis le serveur
+
+**Dépôt public :** aucune configuration nécessaire, l'URL HTTPS suffit.
+
+**Dépôt privé :** créez une Deploy Key (lecture seule) sur le serveur et ajoutez-la dans GitHub → Settings → Deploy keys.
 
 ```bash
-# Copiez et configurez
+# Sur le serveur, en root
+ssh-keygen -t ed25519 -C "pull-deploy" -f /root/.ssh/github_deploy -N ""
+cat /root/.ssh/github_deploy.pub
+# Collez cette clé dans GitHub → Dépôt → Settings → Deploy keys (Read-only)
+```
+
+Puis dans `/opt/rss-news-agent/.git/config`, assurez-vous que l'URL utilise SSH :
+```
+url = git@github.com:VOTRE_ORG/rss-news-agent.git
+```
+
+### Vérifier que le pull automatique fonctionne
+
+```bash
+# Statut du timer
+sudo systemctl status rss-agent-pull.timer
+sudo systemctl list-timers rss-agent-pull.timer
+
+# Logs des pulls
+sudo journalctl -t rss-agent-pull -n 20
+
+# Déclencher un pull immédiat (test)
+sudo systemctl start rss-agent-pull.service
+sudo journalctl -t rss-agent-pull -n 10
+```
+
+---
+
+## 9. Docker
+
+```bash
 cp config.yaml.example config.yaml
-nano config.yaml   # ou créez un fichier .env
+nano config.yaml
 
-# Démarrez
 docker compose -f docker/docker-compose.yml up -d
-
-# Logs
 docker compose -f docker/docker-compose.yml logs -f
 ```
 
-### 8.2 Variables d'environnement dans .env
-
-```bash
-# .env (ne pas committer)
-RNA_OPENAI_API_KEY=sk-...
-RNA_WP_URL=https://monsite.com
-RNA_WP_USER=admin
-RNA_WP_APP_PASSWORD=xxxx xxxx xxxx xxxx
-RNA_RSS_FEEDS=https://feeds.lemonde.fr/rss/une.xml,https://feeds.bbci.co.uk/news/world/rss.xml
-```
+Le dossier `site/` est monté comme volume et peut être servi par nginx sur l'hôte.
 
 ---
 
-## 9. Supervision et logs
-
-### Logs systemd
+## 10. Supervision et logs
 
 ```bash
-# Suivi en temps réel
 sudo journalctl -fu rss-news-agent
-
-# 100 dernières lignes
 sudo journalctl -u rss-news-agent -n 100
-
-# Depuis une date
-sudo journalctl -u rss-news-agent --since "2024-01-15 08:00"
 ```
 
-### Niveaux de log
-
-| Niveau | Signification |
-|--------|--------------|
-| `INFO` | Flux normal : cycles, articles publiés |
-| `WARNING` | Item ignoré, catégorie manquante |
-| `ERROR` | Échec OpenAI ou WordPress sur un item (l'agent continue) |
-| `CRITICAL` | Configuration invalide (l'agent s'arrête) |
-
-Changer le niveau en production :
-
-```bash
-# Dans config.yaml, modifier la ligne ExecStart du service
-# ou relancer avec :
-sudo systemctl edit rss-news-agent
-# Ajouter dans [Service] :
-# ExecStart=
-# ExecStart=/opt/rss-news-agent/.venv/bin/rss-news-agent --config /opt/rss-news-agent/config.yaml --log-level DEBUG
-```
-
-### Base SQLite (état)
+Consulter les articles publiés :
 
 ```bash
 sqlite3 /var/lib/rss-news-agent/state.db \
-  "SELECT guid, title, processed_at FROM processed_items ORDER BY processed_at DESC LIMIT 10;"
-
-sqlite3 /var/lib/rss-news-agent/state.db \
-  "SELECT article_title, wp_url, published_at FROM published_articles ORDER BY published_at DESC LIMIT 10;"
+  "SELECT article_title, published_at FROM published_articles ORDER BY published_at DESC LIMIT 10;"
 ```
 
 ---
 
-## 10. Mise à jour
+## 11. Mise à jour
 
-### Mise à jour manuelle
+### Automatique (mode pull)
+
+Le timer `rss-agent-pull.timer` vérifie GitHub toutes les 5 min. Si un commit est disponible sur `main`, il tire, réinstalle et redémarre le service.
+
+### Manuelle (force un pull immédiat)
 
 ```bash
-sudo bash /opt/rss-news-agent/deploy/update.sh
-```
-
-### Mise à jour automatique via CI/CD
-
-Tout push sur la branche `main` déclenche automatiquement le déploiement (voir section 7).
-
----
-
-## 11. Résolution des problèmes
-
-### L'agent démarre mais ne publie rien
-
-1. Vérifiez que les flux RSS sont accessibles depuis le serveur :
-   ```bash
-   curl -I https://VOTRE-FLUX/rss.xml
-   ```
-2. Vérifiez la base SQLite — tous les items sont peut-être déjà marqués comme traités :
-   ```bash
-   sqlite3 /var/lib/rss-news-agent/state.db "SELECT COUNT(*) FROM processed_items;"
-   ```
-3. Passez en mode `--once --log-level DEBUG` pour voir le détail.
-
-### Erreur 401 WordPress
-
-- Le mot de passe d'application est incorrect ou a été révoqué.
-- Régénérez-en un nouveau dans l'admin WordPress et mettez à jour `config.yaml`.
-
-### Erreur 403 WordPress
-
-- L'utilisateur WordPress n'a pas le rôle **Éditeur** ou **Administrateur**.
-- Vérifiez que les Application Passwords sont activés (parfois désactivés par des plugins de sécurité comme Wordfence).
-
-### Erreur OpenAI `RateLimitError`
-
-- Le compte a atteint son quota. Vérifiez sur [platform.openai.com/usage](https://platform.openai.com/usage).
-- Augmentez `poll_interval_seconds` pour réduire la fréquence.
-
-### Le service systemd ne démarre pas
-
-```bash
-sudo journalctl -u rss-news-agent -n 50 --no-pager
-# Cherchez "CRITICAL" ou "ValueError" — c'est presque toujours une configuration manquante
+sudo systemctl start rss-agent-pull.service
+sudo journalctl -t rss-agent-pull -n 10
 ```
 
 ---
 
-## 12. Référence des paramètres
+## 12. Résolution des problèmes
+
+| Symptôme | Cause probable | Solution |
+|----------|---------------|---------|
+| `site/` vide après le premier cycle | Flux RSS inaccessible | `curl -I URL_DU_FLUX` depuis le serveur |
+| `index.html` ne se met pas à jour | Droits en écriture sur `site/` | `chown -R rssagent /var/www/rss-news-agent/site` |
+| Erreur OpenAI `RateLimitError` | Quota dépassé | Augmenter `poll_interval_seconds` |
+| Service en état `failed` | Config invalide | `journalctl -u rss-news-agent -n 50 | grep CRITICAL` |
+| nginx retourne 404 | `root` incorrect dans la config nginx | Vérifier le chemin `DocumentRoot` |
+
+---
+
+## 13. Référence des paramètres
 
 | Paramètre `config.yaml` | Variable d'env | Type | Défaut | Obligatoire |
 |------------------------|----------------|------|--------|-------------|
@@ -412,14 +361,11 @@ sudo journalctl -u rss-news-agent -n 50 --no-pager
 | `openai_model` | `RNA_OPENAI_MODEL` | string | `gpt-4o` | — |
 | `article_prompt` | `RNA_ARTICLE_PROMPT` | string | voir code | — |
 | `title_prompt` | `RNA_TITLE_PROMPT` | string | voir code | — |
-| `wp_url` | `RNA_WP_URL` | string | — | ✅ |
-| `wp_user` | `RNA_WP_USER` | string | — | ✅ |
-| `wp_app_password` | `RNA_WP_APP_PASSWORD` | string | — | ✅ |
-| `wp_category` | `RNA_WP_CATEGORY` | string | `Actualités` | — |
-| `wp_status` | `RNA_WP_STATUS` | `publish`/`draft` | `publish` | — |
+| `site_output_dir` | `RNA_SITE_OUTPUT_DIR` | path | `site` | — |
+| `site_title` | `RNA_SITE_TITLE` | string | `Revue de presse` | — |
 | `db_path` | `RNA_DB_PATH` | path | `data/state.db` | — |
 | `poll_interval_seconds` | `RNA_POLL_INTERVAL` | int (secondes) | `900` | — |
 
 ---
 
-*Document généré pour la version 0.1.0 — RSS News Agent*
+*Document généré pour la version 0.2.0 — RSS News Agent*

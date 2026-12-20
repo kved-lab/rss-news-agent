@@ -1,4 +1,4 @@
-"""Orchestrateur principal — assemble poller, writer et publisher."""
+"""Orchestrateur principal — assemble poller, writer et site_publisher."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import time
 
 from .config import Config
 from .poller import fetch_new_items
-from .publisher import WordPressPublisher
+from .site_publisher import SitePublisher
 from .state import StateStore
 from .writer import ArticleWriter
 
@@ -24,12 +24,9 @@ class NewsAgent:
             article_prompt=config.article_prompt,
             title_prompt=config.title_prompt,
         )
-        self._publisher = WordPressPublisher(
-            wp_url=config.wp_url,
-            wp_user=config.wp_user,
-            wp_app_password=config.wp_app_password,
-            category_name=config.wp_category,
-            status=config.wp_status,
+        self._publisher = SitePublisher(
+            output_dir=config.site_output_dir,
+            site_title=config.site_title,
         )
 
     def run_once(self) -> int:
@@ -38,8 +35,6 @@ class NewsAgent:
         published = 0
 
         for item in new_items:
-            # Marquer comme traité AVANT la génération pour éviter les doublons
-            # même en cas d'erreur partielle
             self._store.mark_processed(item.guid, item.feed_url, item.title)
 
             try:
@@ -52,13 +47,17 @@ class NewsAgent:
             if result.success:
                 self._store.save_publication(
                     item.guid,
-                    result.post_id,
-                    result.post_url,
+                    result.article_slug,
+                    result.article_url,
                     article.title,
                 )
                 published += 1
             else:
-                logger.error("Échec de publication pour '%s' : %s", article.title, result.error)
+                logger.error("Échec d'écriture pour '%s' : %s", article.title, result.error)
+
+        # Reconstruire l'index après chaque cycle (même si aucun nouvel article)
+        all_articles = self._store.get_all_articles()
+        self._publisher.rebuild_index(all_articles)
 
         return published
 

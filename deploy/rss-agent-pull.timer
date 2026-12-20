@@ -1,0 +1,13 @@
+# /etc/systemd/system/rss-agent-pull.timer
+# Vérifie GitHub toutes les 5 minutes et tire si un commit est disponible
+[Unit]
+Description=RSS News Agent — timer de pull des mises à jour GitHub
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+Unit=rss-agent-pull.service
+Persistent=true
+
+[Install]
+WantedBy=timers.target

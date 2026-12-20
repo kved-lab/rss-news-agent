@@ -1,4 +1,8 @@
-name: CD — Deploy to production
+name: CD — Build & push Docker image
+
+# En mode PULL, le serveur tire lui-même le code depuis GitHub.
+# Ce workflow se contente de construire et pousser l'image Docker
+# sur Docker Hub ; aucun accès SSH au serveur n'est nécessaire.
 
 on:
   push:
@@ -6,31 +10,9 @@ on:
   workflow_dispatch:
 
 jobs:
-  deploy:
-    name: Déploiement serveur Unix
-    runs-on: ubuntu-22.04
-    needs: []   # S'enchaîne après CI si vous fusionnez les workflows
-
-    environment: production
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Deploy via SSH
-        uses: appleboy/ssh-action@v1.0.3
-        with:
-          host: ${{ secrets.DEPLOY_HOST }}
-          username: ${{ secrets.DEPLOY_USER }}
-          key: ${{ secrets.DEPLOY_SSH_KEY }}
-          port: ${{ secrets.DEPLOY_PORT || 22 }}
-          script: |
-            sudo bash /opt/rss-news-agent/deploy/update.sh
-
   docker:
     name: Build & Push Docker image
     runs-on: ubuntu-22.04
-    needs: deploy
-    if: github.ref == 'refs/heads/main'
 
     steps:
       - uses: actions/checkout@v4

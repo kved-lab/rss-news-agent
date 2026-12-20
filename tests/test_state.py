@@ -26,9 +26,8 @@ def test_idempotent_mark(tmp_path):
 def test_save_publication(tmp_path):
     store = StateStore(str(tmp_path / "s.db"))
     store.mark_processed("guid-001", "https://feed.com", "Title A")
-    store.save_publication("guid-001", 42, "https://wp.example.com/?p=42", "Mon titre")
-    # Vérification directe en SQL
-    cur = store._conn.execute("SELECT wp_post_id FROM published_articles WHERE guid = ?", ("guid-001",))
+    store.save_publication("guid-001", "titre-abc123", "articles/titre-abc123.html", "Mon titre")
+    cur = store._conn.execute("SELECT article_slug FROM published_articles WHERE guid = ?", ("guid-001",))
     row = cur.fetchone()
     assert row is not None
-    assert row[0] == 42
+    assert row[0] == "titre-abc123"
