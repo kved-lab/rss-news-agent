@@ -129,7 +129,7 @@ server {
 EOF
 
 ln -sf /etc/nginx/sites-available/rss-news-agent /etc/nginx/sites-enabled/
-nginx -t && systemctl reload nginx
+nginx -t && systemctl enable nginx && systemctl start nginx && systemctl reload nginx
 
 echo ""
 echo "✅  Provisioning terminé."
