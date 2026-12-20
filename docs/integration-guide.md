@@ -110,6 +110,7 @@ Le script effectue :
 - Répertoire de données `/var/lib/rss-news-agent`
 - Répertoire du site `/var/www/rss-news-agent/site`
 - Service systemd `rss-news-agent`
+- Timer systemd `rss-news-agent-hourly.timer` pour lancer un cycle toutes les heures
 - Configuration nginx
 
 ### Après le provisioning
@@ -118,6 +119,10 @@ Le script effectue :
 sudo nano /opt/rss-news-agent/config.yaml   # renseigner RNA_OPENAI_API_KEY et les flux
 sudo systemctl start rss-news-agent
 sudo journalctl -fu rss-news-agent
+
+# Activer le cycle automatique toutes les heures
+sudo systemctl start rss-news-agent-hourly.timer
+sudo systemctl list-timers rss-news-agent-hourly.timer
 ```
 
 ### Structure sur le serveur
@@ -127,6 +132,9 @@ sudo journalctl -fu rss-news-agent
 ├── .venv/
 ├── config.yaml               ← chmod 600
 └── deploy/
+    ├── run-rss-news-agent.sh
+    ├── rss-news-agent-hourly.service
+    └── rss-news-agent-hourly.timer
 
 /var/lib/rss-news-agent/      ← données persistantes
 └── state.db
@@ -297,6 +305,25 @@ sudo systemctl start rss-agent-pull.service
 sudo journalctl -t rss-agent-pull -n 10
 ```
 
+### Vérifier le cycle horaire
+
+Le timer `rss-news-agent-hourly.timer` lance `run-rss-news-agent.sh` toutes les heures.
+Le script exécute `python -m rss_news_agent --once` avec la configuration
+`/opt/rss-news-agent/config.yaml`.
+
+```bash
+# Statut et prochaine exécution
+sudo systemctl status rss-news-agent-hourly.timer
+sudo systemctl list-timers rss-news-agent-hourly.timer
+
+# Logs des cycles horaires
+sudo journalctl -t rss-news-agent-hourly -n 20
+
+# Déclencher un cycle immédiat (test)
+sudo systemctl start rss-news-agent-hourly.service
+sudo journalctl -t rss-news-agent-hourly -n 10
+```
+
 ---
 
 ## 9. Docker
@@ -318,6 +345,9 @@ Le dossier `site/` est monté comme volume et peut être servi par nginx sur l'h
 ```bash
 sudo journalctl -fu rss-news-agent
 sudo journalctl -u rss-news-agent -n 100
+
+# Cycles horaires
+sudo journalctl -t rss-news-agent-hourly -n 100
 ```
 
 Consulter les articles publiés :

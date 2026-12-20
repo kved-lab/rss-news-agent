@@ -1,0 +1,22 @@
+# /etc/systemd/system/rss-news-agent-hourly.service
+# Service one-shot déclenché toutes les heures par rss-news-agent-hourly.timer
+[Unit]
+Description=RSS News Agent — exécution horaire d'un cycle
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=rssagent
+WorkingDirectory=/opt/rss-news-agent
+Environment=RNA_DB_PATH=/var/lib/rss-news-agent/state.db
+Environment=RNA_SITE_OUTPUT_DIR=/var/www/rss-news-agent/site
+EnvironmentFile=-/opt/rss-news-agent/.env
+ExecStart=/opt/rss-news-agent/deploy/run-rss-news-agent.sh
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=rss-news-agent-hourly
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/rss-news-agent /var/www/rss-news-agent/site
+PrivateTmp=true

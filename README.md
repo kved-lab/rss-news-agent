@@ -89,6 +89,15 @@ Secrets GitHub nécessaires : `DOCKERHUB_USERNAME`, `DOCKERHUB_TOKEN` (plus de `
 sudo bash deploy/provision.sh
 # Le timer de pull est installé et activé automatiquement
 # Vérifier : sudo systemctl list-timers rss-agent-pull.timer
+
+# Activer puis démarrer le timer horaire RSS News Agent
+sudo systemctl start rss-news-agent-hourly.timer
+
+# Vérifier la prochaine exécution
+sudo systemctl list-timers rss-news-agent-hourly.timer
+
+# Consulter les logs du cycle horaire
+sudo journalctl -t rss-news-agent-hourly -n 30 --no-pager
 ```
 
 ## Tests

@@ -108,9 +108,18 @@ chmod +x "$APP_DIR/deploy/pull-deploy.sh"
 cp "$APP_DIR/deploy/rss-agent-pull.service" /etc/systemd/system/
 cp "$APP_DIR/deploy/rss-agent-pull.timer"   /etc/systemd/system/
 
+# ==========================================================================
+# Service + timer systemd : cycle RSS News Agent toutes les heures
+# ==========================================================================
+echo "==> Installation du timer horaire RSS News Agent"
+chmod +x "$APP_DIR/deploy/run-rss-news-agent.sh"
+cp "$APP_DIR/deploy/rss-news-agent-hourly.service" /etc/systemd/system/
+cp "$APP_DIR/deploy/rss-news-agent-hourly.timer"   /etc/systemd/system/
+
 systemctl daemon-reload
 systemctl enable "${SERVICE_NAME}.service"
 systemctl enable "rss-agent-pull.timer"
+systemctl enable "rss-news-agent-hourly.timer"
 
 # ==========================================================================
 # nginx — site statique
@@ -140,6 +149,9 @@ echo "   2. Lancez l'agent    : sudo systemctl start $SERVICE_NAME"
 echo "   3. Lancez le timer   : sudo systemctl start rss-agent-pull.timer"
 echo "   4. Logs agent        : sudo journalctl -fu $SERVICE_NAME"
 echo "   5. Logs pull-deploy  : sudo journalctl -t rss-agent-pull"
+echo "   6. Lancez le timer horaire : sudo systemctl start rss-news-agent-hourly.timer"
+echo "   7. Logs timer horaire      : sudo journalctl -t rss-news-agent-hourly"
 echo ""
 echo "   Le serveur vérifie GitHub toutes les 5 min et se met à jour"
 echo "   automatiquement si un nouveau commit est disponible sur main."
+echo "   Le timer rss-news-agent-hourly lance un cycle toutes les heures."

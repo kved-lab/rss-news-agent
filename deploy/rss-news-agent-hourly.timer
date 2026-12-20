@@ -1,0 +1,12 @@
+# /etc/systemd/system/rss-news-agent-hourly.timer
+# Lance un cycle RSS News Agent au début de chaque heure
+[Unit]
+Description=RSS News Agent — timer de lancement horaire
+
+[Timer]
+OnCalendar=hourly
+Persistent=true
+Unit=rss-news-agent-hourly.service
+
+[Install]
+WantedBy=timers.target
